@@ -27,7 +27,7 @@ test("Homepage API should work", async () => {
 
   const data = await response.json();
 
- assert.strictEqual(data.status, "failed");
+ assert.strictEqual(data.status, "success");
 });
 
 test("Health API should return healthy", async () => {
