@@ -1,0 +1,69 @@
+name: Reusable Node.js CI
+
+on:
+  workflow_call:
+    inputs:
+      node-version:
+        description: "Node.js version to use"
+        required: false
+        type: string
+        default: "20"
+      working-directory:
+        description: "Directory containing package.json"
+        required: false
+        type: string
+        default: "."
+      install-command:
+        description: "Command to install dependencies"
+        required: false
+        type: string
+        default: "npm ci"
+      test-command:
+        description: "Command to run tests (leave empty to skip)"
+        required: false
+        type: string
+        default: "npm test"
+      build-command:
+        description: "Optional build command (leave empty to skip)"
+        required: false
+        type: string
+        default: ""
+      cache-dependency-path:
+        description: "Path to package-lock.json for npm caching"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: Build & Test (${{ inputs.working-directory }})
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js ${{ inputs.node-version }}
+        uses: actions/setup-node@v5
+        with:
+          node-version: ${{ inputs.node-version }}
+          cache: npm
+          cache-dependency-path: ${{ inputs.cache-dependency-path != '' && inputs.cache-dependency-path || format('{0}/package-lock.json', inputs.working-directory) }}
+
+      - name: Install dependencies
+        run: ${{ inputs.install-command }}
+
+      - name: Run tests
+        if: inputs.test-command != ''
+        run: ${{ inputs.test-command }}
+
+      - name: Run build
+        if: inputs.build-command != ''
+        run: ${{ inputs.build-command }}
