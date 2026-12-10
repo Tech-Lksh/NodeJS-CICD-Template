@@ -40,12 +40,10 @@ flowchart LR
 ```mermaid
 flowchart TD
     A["Push or PR to main"] --> B["mern-ci.yml"]
-    B --> C["frontend-ci\n(Independent Job)"]
-    B --> D["backend-ci\n(Independent Job)"]
-    C -->|frontend/package.json exists| C1["Install, Test, Build"]
-    C -->|Missing| C2["Skip Gracefully"]
-    D -->|backend/package.json exists| D1["Install, Test, Build"]
-    D -->|Missing| D2["Skip Gracefully"]
+    B --> D["detect\n(Auto-detect frontend/client/web/app\nand backend/server/api)"]
+    D -->|Neither found or invalid override| E["Fail with Clear Error"]
+    D -->|Frontend detected| C1["frontend-ci\n(Install, Test, Build)"]
+    D -->|Backend detected| C2["backend-ci\n(Install, Test, Build)"]
 ```
 
 ---
@@ -106,7 +104,7 @@ NodeJS-CICD-Template/
    - `build-command` (default: `""`, skipped when empty)
    - `cache-dependency-path` (defaults to `<working-directory>/package-lock.json`)
 2. **`node-ci.yml`** triggers on `push` and `pull_request` to `main` (plus `workflow_dispatch`), calls `reusable-node-ci.yml`, and gates `deploy` behind `needs: ci`.
-3. **`mern-ci.yml`** runs `frontend-ci` and `backend-ci` in parallel. Each job checks if its `package.json` exists; if not, it skips cleanly so Node.js-only projects are never broken.
+3. **`mern-ci.yml`** runs a `detect` job that automatically locates frontend (`frontend/`, `client/`, `web/`, `app/`) and backend (`backend/`, `server/`, `api/`) directories containing `package.json` (or validates explicit `FRONTEND_DIR` / `BACKEND_DIR` overrides), then runs `frontend-ci` and `backend-ci` in parallel for each detected directory.
 
 ---
 
@@ -171,10 +169,11 @@ See [docs/NODEJS-SETUP.md](docs/NODEJS-SETUP.md) for customization options.
 
 ## 9. How to Configure a New MERN Repository
 
-1. Place your frontend app in `frontend/` (with `frontend/package.json` and `frontend/package-lock.json`).
-2. Place your backend app in `backend/` (with `backend/package.json` and `backend/package-lock.json`).
+1. Place your frontend app in `frontend/`, `client/`, `web/`, or `app/` (with `package.json` and optionally `package-lock.json`).
+2. Place your backend app in `backend/`, `server/`, or `api/` (with `package.json` and optionally `package-lock.json`).
 3. Ensure your `package.json` files define `test` and `build` scripts as needed.
-4. Optionally configure **GitHub Repository Variables** (`FRONTEND_DIR`, `FRONTEND_TEST_CMD`, `FRONTEND_BUILD_CMD`, `BACKEND_DIR`, `BACKEND_TEST_CMD`, `BACKEND_BUILD_CMD`, `NODE_VERSION`) to override defaults without editing workflow YAML.
+4. Optionally configure **GitHub Repository Variables** (`FRONTEND_DIR`, `FRONTEND_TEST_CMD`, `FRONTEND_BUILD_CMD`, `BACKEND_DIR`, `BACKEND_TEST_CMD`, `BACKEND_BUILD_CMD`, `NODE_VERSION`) to override automatic detection or default commands without editing workflow YAML.
+   - Note: In Node.js-only repositories (root `package.json` with no MERN subdirectories), `node-ci.yml` runs your CI/CD and `mern-ci.yml` safely skips on `push`/`pull_request` (while manual `workflow_dispatch` on `mern-ci.yml` fails with a clear error if no MERN directory is found).
 
 See [docs/MERN-SETUP.md](docs/MERN-SETUP.md) for the full variable reference.
 

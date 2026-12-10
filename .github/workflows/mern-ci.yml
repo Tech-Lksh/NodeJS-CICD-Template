@@ -15,12 +15,129 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  frontend-ci:
-    name: Frontend CI
+  detect:
+    name: Detect Frontend & Backend Directories
     runs-on: ubuntu-latest
 
+    outputs:
+      frontend-dir: ${{ steps.detect.outputs.frontend_dir }}
+      frontend-has-lock: ${{ steps.detect.outputs.frontend_has_lock }}
+      backend-dir: ${{ steps.detect.outputs.backend_dir }}
+      backend-has-lock: ${{ steps.detect.outputs.backend_has_lock }}
+
     env:
-      FRONTEND_DIR: ${{ vars.FRONTEND_DIR || 'frontend' }}
+      FRONTEND_DIR_OVERRIDE: ${{ vars.FRONTEND_DIR || '' }}
+      BACKEND_DIR_OVERRIDE: ${{ vars.BACKEND_DIR || '' }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Detect frontend and backend directories
+        id: detect
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          normalize_dir() {
+            local d="$1"
+            d="${d#"${d%%[![:space:]]*}"}"
+            d="${d%"${d##*[![:space:]]}"}"
+            d="${d%/}"
+            echo "$d"
+          }
+
+          is_root_or_unsafe() {
+            local d="$1"
+            [[ -z "$d" || "$d" == "." || "$d" == "./" || "$d" == ".." || "$d" == /* ]]
+          }
+
+          detect_stack_dir() {
+            local role="$1"
+            local override="$2"
+            shift 2
+            local candidates=("$@")
+
+            if [[ -n "${override}" ]]; then
+              local norm
+              norm="$(normalize_dir "$override")"
+              if is_root_or_unsafe "$norm"; then
+                echo "::error::Invalid ${role} directory override '${override}'. Repository root or absolute paths are not allowed." >&2
+                return 1
+              fi
+              if [[ ! -d "$norm" ]]; then
+                echo "::error::Configured ${role} directory '${norm}' does not exist." >&2
+                return 1
+              fi
+              if [[ ! -f "${norm}/package.json" ]]; then
+                echo "::error::Configured ${role} directory '${norm}' does not contain package.json." >&2
+                return 1
+              fi
+              echo "$norm"
+              return 0
+            fi
+
+            for candidate in "${candidates[@]}"; do
+              if [[ -d "$candidate" && -f "${candidate}/package.json" ]]; then
+                echo "$candidate"
+                return 0
+              fi
+            done
+
+            echo ""
+            return 0
+          }
+
+          frontend_dir="$(detect_stack_dir "frontend" "$FRONTEND_DIR_OVERRIDE" frontend client web app)"
+          backend_dir="$(detect_stack_dir "backend" "$BACKEND_DIR_OVERRIDE" backend server api)"
+
+          if [[ -n "$frontend_dir" && "$frontend_dir" == "$backend_dir" ]]; then
+            echo "::error::Frontend and backend cannot resolve to the same directory ('${frontend_dir}')." >&2
+            exit 1
+          fi
+
+          if [[ -z "$frontend_dir" && -z "$backend_dir" ]]; then
+            if [[ "${GITHUB_EVENT_NAME:-}" != "workflow_dispatch" && -f "package.json" ]]; then
+              echo "Node.js-only repository detected (root package.json present, no MERN subdirectories). Skipping MERN CI."
+              echo "frontend_dir=" >> "$GITHUB_OUTPUT"
+              echo "frontend_has_lock=false" >> "$GITHUB_OUTPUT"
+              echo "backend_dir=" >> "$GITHUB_OUTPUT"
+              echo "backend_has_lock=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "::error::No valid frontend (frontend/, client/, web/, app/) or backend (backend/, server/, api/) directory containing package.json was detected." >&2
+            exit 1
+          fi
+
+          frontend_has_lock="false"
+          if [[ -n "$frontend_dir" && -f "${frontend_dir}/package-lock.json" ]]; then
+            frontend_has_lock="true"
+          fi
+
+          backend_has_lock="false"
+          if [[ -n "$backend_dir" && -f "${backend_dir}/package-lock.json" ]]; then
+            backend_has_lock="true"
+          fi
+
+          echo "frontend_dir=${frontend_dir}" >> "$GITHUB_OUTPUT"
+          echo "frontend_has_lock=${frontend_has_lock}" >> "$GITHUB_OUTPUT"
+          echo "backend_dir=${backend_dir}" >> "$GITHUB_OUTPUT"
+          echo "backend_has_lock=${backend_has_lock}" >> "$GITHUB_OUTPUT"
+
+          echo "Detected frontend directory: ${frontend_dir:-<none>}"
+          echo "Detected backend directory: ${backend_dir:-<none>}"
+
+  frontend-ci:
+    name: Frontend CI (${{ needs.detect.outputs.frontend-dir }})
+    needs: detect
+    if: needs.detect.outputs.frontend-dir != ''
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: ${{ needs.detect.outputs.frontend-dir }}
+
+    env:
       FRONTEND_INSTALL_CMD: ${{ vars.FRONTEND_INSTALL_CMD || '' }}
       FRONTEND_TEST_CMD: ${{ vars.FRONTEND_TEST_CMD || '' }}
       FRONTEND_BUILD_CMD: ${{ vars.FRONTEND_BUILD_CMD || '' }}
@@ -29,55 +146,32 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v5
 
-      - name: Detect frontend package configuration
-        id: detect
-        run: |
-          if [ -f "${FRONTEND_DIR}/package.json" ]; then
-            echo "has_pkg=true" >> "$GITHUB_OUTPUT"
-            if [ -f "${FRONTEND_DIR}/package-lock.json" ]; then
-              echo "has_lock=true" >> "$GITHUB_OUTPUT"
-            else
-              echo "has_lock=false" >> "$GITHUB_OUTPUT"
-            fi
-          else
-            echo "has_pkg=false" >> "$GITHUB_OUTPUT"
-            echo "has_lock=false" >> "$GITHUB_OUTPUT"
-            echo "No ${FRONTEND_DIR}/package.json found. Skipping Frontend CI."
-          fi
-
       - name: Setup Node.js
-        if: steps.detect.outputs.has_pkg == 'true'
         uses: actions/setup-node@v5
         with:
           node-version: ${{ vars.NODE_VERSION || '20' }}
-          cache: ${{ steps.detect.outputs.has_lock == 'true' && 'npm' || '' }}
-          cache-dependency-path: ${{ format('{0}/package-lock.json', env.FRONTEND_DIR) }}
+          cache: ${{ needs.detect.outputs.frontend-has-lock == 'true' && 'npm' || '' }}
+          cache-dependency-path: ${{ needs.detect.outputs.frontend-has-lock == 'true' && format('{0}/package-lock.json', needs.detect.outputs.frontend-dir) || '' }}
 
       - name: Install frontend dependencies
-        if: steps.detect.outputs.has_pkg == 'true'
-        working-directory: ${{ env.FRONTEND_DIR }}
         run: |
           if [ -n "$FRONTEND_INSTALL_CMD" ]; then
             eval "$FRONTEND_INSTALL_CMD"
-          elif [ "${{ steps.detect.outputs.has_lock }}" = "true" ]; then
+          elif [ "${{ needs.detect.outputs.frontend-has-lock }}" = "true" ]; then
             npm ci
           else
             npm install
           fi
 
       - name: Run frontend tests (if configured)
-        if: steps.detect.outputs.has_pkg == 'true'
-        working-directory: ${{ env.FRONTEND_DIR }}
         run: |
           if [ -n "$FRONTEND_TEST_CMD" ]; then
             eval "$FRONTEND_TEST_CMD"
           else
-            npm run test --if-present
+            npm test --if-present
           fi
 
       - name: Run frontend production build (if configured)
-        if: steps.detect.outputs.has_pkg == 'true'
-        working-directory: ${{ env.FRONTEND_DIR }}
         run: |
           if [ -n "$FRONTEND_BUILD_CMD" ]; then
             eval "$FRONTEND_BUILD_CMD"
@@ -86,11 +180,16 @@ jobs:
           fi
 
   backend-ci:
-    name: Backend CI
+    name: Backend CI (${{ needs.detect.outputs.backend-dir }})
+    needs: detect
+    if: needs.detect.outputs.backend-dir != ''
     runs-on: ubuntu-latest
 
+    defaults:
+      run:
+        working-directory: ${{ needs.detect.outputs.backend-dir }}
+
     env:
-      BACKEND_DIR: ${{ vars.BACKEND_DIR || 'backend' }}
       BACKEND_INSTALL_CMD: ${{ vars.BACKEND_INSTALL_CMD || '' }}
       BACKEND_TEST_CMD: ${{ vars.BACKEND_TEST_CMD || '' }}
       BACKEND_BUILD_CMD: ${{ vars.BACKEND_BUILD_CMD || '' }}
@@ -99,55 +198,32 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v5
 
-      - name: Detect backend package configuration
-        id: detect
-        run: |
-          if [ -f "${BACKEND_DIR}/package.json" ]; then
-            echo "has_pkg=true" >> "$GITHUB_OUTPUT"
-            if [ -f "${BACKEND_DIR}/package-lock.json" ]; then
-              echo "has_lock=true" >> "$GITHUB_OUTPUT"
-            else
-              echo "has_lock=false" >> "$GITHUB_OUTPUT"
-            fi
-          else
-            echo "has_pkg=false" >> "$GITHUB_OUTPUT"
-            echo "has_lock=false" >> "$GITHUB_OUTPUT"
-            echo "No ${BACKEND_DIR}/package.json found. Skipping Backend CI."
-          fi
-
       - name: Setup Node.js
-        if: steps.detect.outputs.has_pkg == 'true'
         uses: actions/setup-node@v5
         with:
           node-version: ${{ vars.NODE_VERSION || '20' }}
-          cache: ${{ steps.detect.outputs.has_lock == 'true' && 'npm' || '' }}
-          cache-dependency-path: ${{ format('{0}/package-lock.json', env.BACKEND_DIR) }}
+          cache: ${{ needs.detect.outputs.backend-has-lock == 'true' && 'npm' || '' }}
+          cache-dependency-path: ${{ needs.detect.outputs.backend-has-lock == 'true' && format('{0}/package-lock.json', needs.detect.outputs.backend-dir) || '' }}
 
       - name: Install backend dependencies
-        if: steps.detect.outputs.has_pkg == 'true'
-        working-directory: ${{ env.BACKEND_DIR }}
         run: |
           if [ -n "$BACKEND_INSTALL_CMD" ]; then
             eval "$BACKEND_INSTALL_CMD"
-          elif [ "${{ steps.detect.outputs.has_lock }}" = "true" ]; then
+          elif [ "${{ needs.detect.outputs.backend-has-lock }}" = "true" ]; then
             npm ci
           else
             npm install
           fi
 
       - name: Run backend tests (if configured)
-        if: steps.detect.outputs.has_pkg == 'true'
-        working-directory: ${{ env.BACKEND_DIR }}
         run: |
           if [ -n "$BACKEND_TEST_CMD" ]; then
             eval "$BACKEND_TEST_CMD"
           else
-            npm run test --if-present
+            npm test --if-present
           fi
 
       - name: Run backend build (if configured)
-        if: steps.detect.outputs.has_pkg == 'true'
-        working-directory: ${{ env.BACKEND_DIR }}
         run: |
           if [ -n "$BACKEND_BUILD_CMD" ]; then
             eval "$BACKEND_BUILD_CMD"
