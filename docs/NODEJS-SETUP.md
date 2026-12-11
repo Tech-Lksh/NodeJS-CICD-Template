@@ -1,53 +1,42 @@
-# Node.js CI/CD Setup Guide
+# Node.js CI setup
 
-This guide explains how to use this template for a standard single-package Node.js / Express application.
+`.github/workflows/node-ci.yml` runs on pushes and pull requests targeting `main`, and on manual `workflow_dispatch`. It calls the local reusable workflow and, after a successful `main` push, calls the optional Render deployment workflow.
 
-## Included Starter Application
+## Reusable inputs
 
-- `app.js`: Express 5 application exposing `GET /` and `GET /health`.
-- `server.js`: HTTP server entrypoint reading `process.env.PORT || 5000`.
-- `test/app.test.js`: Integration tests using Node.js built-in `node:test` and `node:assert`.
-- `package.json`: Defines `start` (`node server.js`) and `test` (`node --test`).
+| Input | Default | Description |
+| --- | --- | --- |
+| `node-version` | `20` | Node.js version passed to setup-node |
+| `working-directory` | `.` | Relative package directory inside the repository |
+| `install-command` | `npm ci` | Dependency installation shell command |
+| `test-command` | `npm test` | Test command; empty skips tests |
+| `build-command` | empty | Optional build command |
+| `cache-dependency-path` | `<working-directory>/package-lock.json` | Optional lockfile used for npm caching |
 
-## How `node-ci.yml` Works
+The reusable workflow validates the working directory and package file. npm caching is enabled only when the configured or default lockfile exists; otherwise setup-node runs without caching and the supplied install command remains responsible for choosing `npm install` or another strategy.
 
-`.github/workflows/node-ci.yml` runs on:
-
-- `push` to `main`
-- `pull_request` targeting `main`
-- Manual `workflow_dispatch`
-
-It calls two reusable workflows:
-
-1. **`.github/workflows/reusable-node-ci.yml`**:
-   - Checks out the repository.
-   - Sets up Node.js `20` with npm caching.
-   - Runs `npm ci` and `npm test`.
-2. **`.github/workflows/render-deploy.yml`**:
-   - Runs **only** if `ci` succeeds **and** the event is a `push` to `main`.
-   - Pull requests never trigger deployment.
-   - Triggers `RENDER_DEPLOY_HOOK_URL` if configured, or safely skips deployment if the secret is missing.
-
-## Customizing for Your Project
-
-Edit `.github/workflows/node-ci.yml` to change inputs passed to `reusable-node-ci.yml`:
+Example:
 
 ```yaml
 jobs:
   ci:
-    uses: ./.github/workflows/reusable-node-ci.yml
+    uses: Tech-Lksh/NodeJS-CICD-Template/.github/workflows/reusable-node-ci.yml@main
     with:
-      node-version: "22"        # Change Node.js version
-      working-directory: "."    # Change if package.json is in a subfolder
+      node-version: "22"
+      working-directory: "server"
       install-command: "npm ci"
       test-command: "npm test"
-      build-command: "npm run build" # Optional build step
+      build-command: "npm run build"
 ```
 
-## Running Locally
+Inputs containing commands are shell commands and must be controlled by trusted maintainers.
+
+## Local execution
 
 ```bash
 npm ci
 npm test
 npm start
 ```
+
+The included Express starter listens on `PORT` or `5000`, and exposes `/` and `/health`.

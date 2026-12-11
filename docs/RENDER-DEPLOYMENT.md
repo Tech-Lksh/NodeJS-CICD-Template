@@ -1,41 +1,20 @@
-# Render Continuous Deployment Guide
+# Render deployment
 
-This repository uses **Render Deploy Hooks** triggered by GitHub Actions (`.github/workflows/render-deploy.yml`) after CI passes on `main`.
+The reusable `render-deploy.yml` workflow triggers a Render Deploy Hook after Node.js CI succeeds. The caller restricts deployment to a push on `main`; pull requests and manual workflow runs never deploy. This condition is a workflow restriction, not configured GitHub branch protection.
 
-## Safety Guarantees
+## Setup
 
-- **CI Gate**: Deployment runs only after the `ci` job succeeds (`needs: ci`).
-- **Branch Protection**: Deployment runs only on `push` to `main` (`github.event_name == 'push' && github.ref == 'refs/heads/main'`). Pull requests never deploy.
-- **Optional by Design**: If `RENDER_DEPLOY_HOOK_URL` is not set in GitHub Secrets, the deployment step is safely skipped with exit code `0`.
-- **Secret Protection**: The hook URL is passed via `env` (`${{ secrets.RENDER_DEPLOY_HOOK_URL }}`), never hardcoded, and `curl` output is silenced (`--output /dev/null --silent --show-error --fail --max-time 30`) so the URL is never exposed in logs.
+1. Create or open a Render Web Service connected to the repository.
+2. Configure its build command (`npm ci` or `npm install`) and start command (`npm start`).
+3. In Render, open **Settings > Build & Deploy > Deploy Hook** and copy the hook URL.
+4. In GitHub, open **Settings > Secrets and variables > Actions > Secrets**, create `RENDER_DEPLOY_HOOK_URL`, and paste the URL.
+5. Disable Render Auto-Deploy if GitHub Actions should be the only deployment trigger.
 
-## Setup Steps
-
-### 1. Create a Web Service on Render
-
-1. Sign in to [Render](https://render.com/) and create a **New Web Service**.
-2. Connect your GitHub repository.
-3. Configure build and start settings:
-   - **Build Command**: `npm install` (or `npm ci`)
-   - **Start Command**: `npm start`
-4. Disable Render's **Auto-Deploy** if you want deployments controlled strictly by GitHub Actions after tests pass:
-   - Go to **Settings -> Build & Deploy -> Auto-Deploy** and set it to **Off**.
-
-### 2. Copy Your Render Deploy Hook URL
-
-1. In your Render service, go to **Settings -> Build & Deploy -> Deploy Hook**.
-2. Copy the generated webhook URL.
-
-### 3. Add `RENDER_DEPLOY_HOOK_URL` to GitHub Secrets
-
-1. Open your GitHub repository.
-2. Navigate to **Settings -> Secrets and variables -> Actions -> Secrets**.
-3. Click **New repository secret**.
-4. Name: `RENDER_DEPLOY_HOOK_URL`
-5. Value: Paste your Render Deploy Hook URL.
-6. Click **Add secret**.
+The URL is passed through an environment variable and `curl` suppresses response output; the URL is never echoed. HTTP failures fail the deployment job. If the secret is absent, the job prints a skip message and succeeds.
 
 ## Troubleshooting
 
-- **Deployment skipped**: Verify the secret name is spelled exactly `RENDER_DEPLOY_HOOK_URL` and is added under **Actions secrets** (not Dependabot or Environment secrets unless using environments).
-- **HTTP 4xx/5xx from `curl`**: Confirm the Render Deploy Hook URL is still valid and has not been regenerated in Render.
+- A skip means the exact `RENDER_DEPLOY_HOOK_URL` Actions secret is absent or empty.
+- A failed HTTP request usually means the hook was revoked or regenerated; copy the current hook again.
+- Deployment does not happen for pull requests, manual runs, or failed Node CI by design.
+- Check the Render service's deploy logs after a successful hook request.
